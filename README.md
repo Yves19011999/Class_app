@@ -1,4 +1,4 @@
-# Classe — UltraReview v4.9.3
+# Classe — UltraReview v4.9.22
 
 **Classe** est un carnet de bord pédagogique mobile, offline-first, installable comme PWA et prêt à être empaqueté en application Android.
 
@@ -49,7 +49,7 @@ Sur Android/Chrome, utilise le bouton **Installer Classe** dans Réglages ou le 
 
 ## Construire un vrai APK Android sans ordinateur
 
-Lis **BUILD-APK-ANDROID.md**. Le dépôt contient un workflow GitHub Actions qui prépare automatiquement le projet Capacitor et produit un APK debug téléchargeable depuis GitHub Actions.
+Lis **BUILD-APK-ANDROID.md**. Le dépôt contient un workflow GitHub Actions qui prépare automatiquement le projet Capacitor et produit un APK release téléchargeable depuis GitHub Actions.
 
 ## Développement local
 
@@ -57,4 +57,4 @@ Le dossier web peut être servi par n’importe quel serveur HTTP/HTTPS. L’ouv
 
 ## Version
 
-4.9.3
+4.9.22

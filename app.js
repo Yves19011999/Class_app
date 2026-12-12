@@ -5,7 +5,7 @@
 
 const DB_NAME = 'classe_db';
 const DB_VERSION = 4;
-const APP_VERSION = '4.9.21';
+const APP_VERSION = '4.9.22';
 let db = null;
 
 const STORES = {
@@ -123,7 +123,7 @@ function daysUntil(iso){
   const b = new Date(iso+'T00:00:00');
   return Math.round((b-a)/86400000);
 }
-function initials(name){ return name.trim().split(/\s+/).slice(0,2).map(s=>s[0]?.toUpperCase()||'').join(''); }
+function initials(name){ return escapeHtml(String(name||'').trim().split(/\s+/).slice(0,2).map(s=>s[0]?.toUpperCase()||'').join('')); }
 function escapeHtml(s){ return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
 function safePhotoUrl(value){
   const photo=String(value||'');
@@ -135,6 +135,11 @@ function studentsOf(classId){ return state.students.filter(s=>s.classId===classI
 function gradesOfStudent(id){ return state.grades.filter(g=>g.studentId===id); }
 function avg(values){ return values.length ? values.reduce((a,b)=>a+b,0)/values.length : null; }
 function gradeClass(v){ return v>=12?'grade-good':v>=8?'grade-mid':'grade-low'; }
+function finiteNumber(value,{min=-Infinity,max=Infinity,integer=false}={}){
+  const n=typeof value==='number'?value:Number(String(value??'').trim().replace(',','.'));
+  if(!Number.isFinite(n)||n<min||n>max||(integer&&!Number.isInteger(n))) return null;
+  return n;
+}
 
 function openDB(){
   return new Promise((resolve,reject)=>{
@@ -159,6 +164,37 @@ function dbPut(name,value){ return new Promise((resolve,reject)=>{ const r=tx(na
 function dbDelete(name,key){ return new Promise((resolve,reject)=>{ const r=tx(name,'readwrite').delete(key); r.onsuccess=()=>resolve(); r.onerror=()=>reject(r.error); }); }
 async function clearStore(name){
   return new Promise((resolve,reject)=>{ const r=tx(name,'readwrite').clear(); r.onsuccess=resolve; r.onerror=()=>reject(r.error); });
+}
+async function snapshotStores(){
+  const stores={};
+  for(const name of Object.keys(STORES)) stores[name]=await dbGetAll(name);
+  return stores;
+}
+function validateBackupStores(stores){
+  if(!stores||typeof stores!=='object') throw new Error('Structure de sauvegarde absente');
+  for(const name of Object.keys(STORES)) if(stores[name]!==undefined&&!Array.isArray(stores[name])) throw new Error(`Données invalides pour ${name}`);
+  const ids=new Set();
+  for(const row of stores.classes||[]){ if(!row||typeof row.id!=='string'||!row.id||typeof row.name!=='string'||!row.name.trim()) throw new Error('Classe invalide'); if(ids.has(row.id)) throw new Error('Identifiant de classe dupliqué'); ids.add(row.id); }
+  const classIds=new Set((stores.classes||[]).map(row=>row.id));
+  for(const row of stores.students||[]){ if(!row||typeof row.id!=='string'||!row.name?.trim()||!classIds.has(row.classId)) throw new Error('Élève ou classe de rattachement invalide'); }
+  const studentIds=new Set((stores.students||[]).map(row=>row.id));
+  for(const row of stores.subjects||[]) if(!row||typeof row.id!=='string'||!classIds.has(row.classId)||!row.name?.trim()||finiteNumber(row.coefficient??1,{min:0.01})===null) throw new Error('Matière invalide');
+  for(const row of stores.grades||[]) if(!row||!studentIds.has(row.studentId)||!classIds.has(row.classId)||finiteNumber(row.value,{min:0,max:20})===null||finiteNumber(row.coef??1,{min:0.01})===null||!row.date) throw new Error('Note invalide');
+  for(const row of stores.attendance||[]) if(!row||!studentIds.has(row.studentId)||!classIds.has(row.classId)||!['p','r','a'].includes(row.status)||!row.date) throw new Error('Présence invalide');
+  for(const row of stores.schedule||[]) if(!row||!classIds.has(row.classId)||!/^[0-6]$/.test(String(row.day))||!/^\d{2}:\d{2}$/.test(row.start||'')||!/^\d{2}:\d{2}$/.test(row.end||'')) throw new Error('Planning invalide');
+  for(const row of stores.homework||[]) if(!row||!classIds.has(row.classId)||!row.title?.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(row.dueDate||'')) throw new Error('Devoir invalide');
+  return true;
+}
+async function replaceStores(stores){
+  validateBackupStores(stores);
+  const names=Object.keys(STORES);
+  await new Promise((resolve,reject)=>{
+    const transaction=db.transaction(names,'readwrite');
+    transaction.oncomplete=resolve;
+    transaction.onerror=()=>reject(transaction.error||new Error('Écriture impossible'));
+    transaction.onabort=()=>reject(transaction.error||new Error('Restauration annulée'));
+    for(const name of names){ const store=transaction.objectStore(name); store.clear(); for(const row of (stores[name]||[])) store.put(row); }
+  });
 }
 async function loadAll(){
   const [classes,subjects,students,schedule,homework,grades,attendance,sessions,settings]=await Promise.all([
@@ -375,7 +411,7 @@ function openAttendanceSheet(classId,scheduleId){
   if(!scheduleId && currentSlot()?.classId===classId) scheduleId=currentSlot().id;
   const marks={};
   const existingSession=findSession(today,classId,scheduleId);
-  list.forEach(s=>{const rec=existingSession?state.attendance.find(a=>a.studentId===s.id&&a.sessionId===existingSession.id):null;marks[s.id]=rec?.status||'p';});
+  list.forEach(s=>{const rec=existingSession?state.attendance.find(a=>a.studentId===s.id&&a.sessionId===existingSession.id):null;marks[s.id]=rec?.status||'';});
   const slotLabel=state.schedule.find(s=>s.id===scheduleId);
   openSheet(`<div class="sheet-header"><div><h3>Appel · ${escapeHtml(cls?.name||'')}</h3><p class="sheet-kicker">${fmtDateLong(today)}${slotLabel?' · '+slotLabel.start+'–'+slotLabel.end:''}</p></div><button class="btn-icon" onclick="closeSheet()" aria-label="Fermer">×</button></div>
     ${slots.length?`<div class="field"><label>Séance du jour</label><select id="attSlotSelect"><option value="">Appel hors emploi du temps</option>${slots.map(s=>`<option value="${s.id}" ${scheduleId===s.id?'selected':''}>${s.start}–${s.end} · ${escapeHtml(s.topic||'Séance')}</option>`).join('')}</select></div>`:''}
@@ -388,6 +424,8 @@ function openAttendanceSheet(classId,scheduleId){
   document.getElementById('markAllPresent').onclick=()=>{list.forEach(s=>marks[s.id]='p');refresh();};
   document.getElementById('attSlotSelect')?.addEventListener('change',()=>openAttendanceSheet(classId,document.getElementById('attSlotSelect').value||null));
   document.getElementById('saveAttendanceBtn').onclick=async()=>{
+    if(list.length===0){showToast('Impossible d’enregistrer un appel sans élève','info');return;}
+    if(list.some(s=>!['p','r','a'].includes(marks[s.id]))){showToast('Renseigne la présence de chaque élève ou utilise « Tout présent »','info');return;}
     const selectedSchedule=document.getElementById('attSlotSelect')?.value||scheduleId||null;
     const session=await getOrCreateSession(today,classId,selectedSchedule);
     for(const s of list){const old=state.attendance.find(a=>a.sessionId===session.id&&a.studentId===s.id);await dbPut('attendance',{id:old?.id||uid(),sessionId:session.id,studentId:s.id,classId,date:today,status:marks[s.id]});}
@@ -456,6 +494,7 @@ async function cascadeDeleteClass(classId){
   for(const h of state.homework.filter(x=>x.classId===classId)) await dbDelete('homework',h.id);
   for(const s of state.schedule.filter(x=>x.classId===classId)) await dbDelete('schedule',s.id);
   for(const s of state.sessions.filter(x=>x.classId===classId)) await dbDelete('sessions',s.id);
+  for(const s of state.subjects.filter(x=>x.classId===classId)) await dbDelete('subjects',s.id);
   await dbDelete('classes',classId);
 }
 
@@ -481,15 +520,12 @@ async function importData(file){
   try{
     if(!file||file.size>10*1024*1024) throw new Error('Sauvegarde trop volumineuse');
     const parsed=JSON.parse(await file.text());
-    if(!parsed?.stores?.classes||!parsed?.stores?.students) throw new Error('Format invalide');
-    const arrays=Object.keys(STORES).every(name=>parsed.stores[name]===undefined||Array.isArray(parsed.stores[name]));
-    if(!arrays) throw new Error('Structure de sauvegarde invalide');
-    for(const row of parsed.stores.students||[]){if(!row||typeof row.id!=='string'||typeof row.name!=='string'||typeof row.classId!=='string')throw new Error('Élève invalide');}
-    for(const row of parsed.stores.classes||[]){if(!row||typeof row.id!=='string'||typeof row.name!=='string')throw new Error('Classe invalide');}
+    validateBackupStores(parsed?.stores);
     if(!confirm('Restaurer cette sauvegarde ? Les données actuelles seront remplacées.')) return;
-    for(const name of Object.keys(STORES)) await clearStore(name);
-    for(const name of Object.keys(STORES)){for(const row of (parsed.stores[name]||[])) await dbPut(name,row);}
-    await loadAll();await migrateLegacyAttendance();await loadAll();renderAll();closeSheet();showToast('Sauvegarde restaurée');
+    const previous=await snapshotStores();
+    try{ await replaceStores(parsed.stores); }
+    catch(error){ try{ await replaceStores(previous); }catch(rollbackError){ console.error('Rollback restauration impossible',rollbackError); } throw error; }
+    await loadAll();await migrateLegacyAttendance();await loadAll();renderAll();closeSheet();showToast('Sauvegarde restaurée en toute sécurité');
   }catch(e){console.error(e);showToast('Impossible de restaurer cette sauvegarde','info');}
 }
 function exportGradesCSV(classId){
@@ -510,7 +546,7 @@ function openSettings(){
     <div class="settings-brand"><div class="logo"><svg viewBox="0 0 48 48" fill="none"><rect x="7" y="9" width="15" height="27" rx="4" fill="#1E2A2F"/><rect x="26" y="9" width="15" height="27" rx="4" fill="#1E2A2F"/><path d="M24 10v25" stroke="#F7F1E3" stroke-width="3"/><path d="m30 28 4 4 8-10" stroke="#4D8464" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><strong>Classe</strong><small>Votre carnet de bord, même sans connexion.</small></div></div>
     <div class="settings-section"><div class="settings-title">Partager l’application</div><p class="muted">Partage le lien de Classe avec un collègue.</p><button class="btn btn-ghost btn-block" id="shareAppBtn" type="button">↗ Partager l’application</button></div>
     <div class="settings-section"><div class="settings-title">Apparence</div><div class="settings-actions"><button class="btn ${!dark?'btn-primary':'btn-ghost'}" id="themeLight">☀️ Clair</button><button class="btn ${dark?'btn-primary':'btn-ghost'}" id="themeDark">🌙 Sombre</button></div></div>
-    <div class="settings-section"><div class="settings-title">Version Pro</div><p class="muted">Accès administrateur protégé par mot de passe. ${proConfigured?'Le mot de passe est configuré sur cet appareil.':'La première ouverture utilisera le mot de passe temporaire indiqué.'}</p><button class="btn btn-ghost btn-block" id="proPasswordBtn">${proConfigured?'Modifier le mot de passe Pro':'Configurer l’accès Pro'}</button></div>
+    <div class="settings-section"><div class="settings-title">Version Pro</div><p class="muted">Accès local protégé par mot de passe. ${proConfigured?'Le mot de passe est configuré sur cet appareil.':'Créez votre mot de passe lors de la première ouverture.'}</p><button class="btn btn-ghost btn-block" id="proPasswordBtn">${proConfigured?'Modifier le mot de passe Pro':'Configurer l’accès Pro'}</button></div>
     <div class="settings-section"><div class="settings-title">Sécurité</div><p class="muted">Protège les données locales avec un PIN sur cet appareil.</p><div class="settings-actions"><button class="btn btn-ghost" id="pinBtn">${pin?'Changer le PIN':'Créer un PIN'}</button>${pin?'<button class="btn btn-ghost" id="removePinBtn">Désactiver</button>':''}</div></div>
     <div class="settings-section"><div class="settings-title">Sons d’interface</div><p class="muted">Effets cyberpunk futuristes pour les clics, validations et ouvertures de panneaux.</p><button class="btn ${uiSoundsEnabled()?'btn-primary':'btn-ghost'} btn-block" id="uiSoundsBtn">${uiSoundsEnabled()?'🔊 Sons activés':'🔇 Sons désactivés'}</button></div>
     <div class="settings-section"><div class="settings-title">Notifications</div><p class="muted">${window.ClassNativeNotifications?.available?'Rappels Android planifiés même lorsque Classe est fermée.':'Rappels lorsque l’application est ouverte.'}</p><button class="btn btn-ghost btn-block" id="notifBtn">${notif?'✓ Notifications 24/24 activées':'Activer les notifications 24/24'}</button></div>
@@ -665,7 +701,7 @@ async function openGradeForm(presetClassId,presetStudentId,existing){
   fill();document.getElementById('fGradeClass').onchange=fill;
   const gradeFields=['fGradeSubject','fGradeStudent','fGradeLabel','fGradeValue','fGradeCoef','fGradeDate'].map(id=>document.getElementById(id)).filter(Boolean);
   gradeFields.forEach((field,index)=>field.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault();if(e.ctrlKey||e.metaKey){document.getElementById('saveGradeBtn').click();return;}gradeFields[index+1]?.focus()||document.getElementById('saveGradeBtn').focus();}));
-  document.getElementById('saveGradeBtn').onclick=async()=>{const classId=document.getElementById('fGradeClass').value,subjectId=document.getElementById('fGradeSubject').value,studentId=document.getElementById('fGradeStudent').value,label=document.getElementById('fGradeLabel').value.trim(),value=parseFloat(document.getElementById('fGradeValue').value),coef=parseFloat(document.getElementById('fGradeCoef').value)||1,date=document.getElementById('fGradeDate').value;if(!subjectId||!studentId||!label||Number.isNaN(value)||value<0||value>20||coef<=0||!date){showToast('Vérifie matière, note et coefficient','info');return;}await dbPut('grades',{id:edit?existing.id:uid(),classId,subjectId,studentId,label,value,coef,date});await loadAll();state.gradesClassFilter=classId;closeSheet();renderAll();showToast(edit?'Note modifiée':'Note enregistrée');};
+  document.getElementById('saveGradeBtn').onclick=async()=>{const classId=document.getElementById('fGradeClass').value,subjectId=document.getElementById('fGradeSubject').value,studentId=document.getElementById('fGradeStudent').value,label=document.getElementById('fGradeLabel').value.trim(),value=finiteNumber(document.getElementById('fGradeValue').value,{min:0,max:20}),coef=finiteNumber(document.getElementById('fGradeCoef').value,{min:0.25,max:20}),date=document.getElementById('fGradeDate').value;if(!subjectId||!studentId||!label||value===null||coef===null||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)){showToast('Vérifie matière, note et coefficient','info');return;}await dbPut('grades',{id:edit?existing.id:uid(),classId,subjectId,studentId,label,value,coef,date});await loadAll();state.gradesClassFilter=classId;closeSheet();renderAll();showToast(edit?'Note modifiée':'Note enregistrée');};
   if(edit)document.getElementById('deleteGradeBtn').onclick=async()=>{if(!confirm('Supprimer cette note ?'))return;await dbDelete('grades',existing.id);await loadAll();closeSheet();renderAll();showToast('Note supprimée');};
 }
 function openSubjectManager(classId){
@@ -689,7 +725,7 @@ function openBulkGradeForm(classId){
     <div class="field-row"><div class="field"><label>Coefficient</label><input id="bulkCoef" type="number" min="0.25" step="0.25" value="1"></div><div class="field"><label>Date</label><input id="bulkDate" type="date" value="${todayISO()}"></div></div>
     <div class="bulk-table">${students.map(s=>`<div class="bulk-row"><div>${escapeHtml(s.name)}</div><input class="bulk-value" data-sid="${s.id}" type="number" min="0" max="20" step="0.25" placeholder="/20"></div>`).join('')}</div>
     <button class="btn btn-primary btn-block" id="saveBulkGrades" style="margin-top:12px">Enregistrer les notes saisies</button>`);
-  document.getElementById('saveBulkGrades').onclick=async()=>{const subjectId=document.getElementById('bulkSubject').value,label=document.getElementById('bulkLabel').value.trim(),coef=parseFloat(document.getElementById('bulkCoef').value)||1,date=document.getElementById('bulkDate').value,inputs=[...document.querySelectorAll('.bulk-value')];if(!subjectId||!label||!date||coef<=0){showToast('Matière, évaluation et coefficient requis','info');return;}let n=0;for(const i of inputs){if(i.value==='')continue;const v=parseFloat(i.value);if(v>=0&&v<=20){await dbPut('grades',{id:uid(),classId,subjectId,studentId:i.dataset.sid,label,value:v,coef,date});n++;}}await loadAll();state.gradesClassFilter=classId;closeSheet();renderAll();showToast(`${n} note(s) enregistrée(s)`);};
+  document.getElementById('saveBulkGrades').onclick=async()=>{const subjectId=document.getElementById('bulkSubject').value,label=document.getElementById('bulkLabel').value.trim(),coef=finiteNumber(document.getElementById('bulkCoef').value,{min:0.25,max:20}),date=document.getElementById('bulkDate').value,inputs=[...document.querySelectorAll('.bulk-value')];if(!subjectId||!label||!/^\d{4}-\d{2}-\d{2}$/.test(date)||coef===null){showToast('Matière, évaluation et coefficient requis','info');return;}let n=0;for(const i of inputs){if(i.value==='')continue;const v=finiteNumber(i.value,{min:0,max:20});if(v!==null){await dbPut('grades',{id:uid(),classId,subjectId,studentId:i.dataset.sid,label,value:v,coef,date});n++;}}if(!n){showToast('Renseigne au moins une note valide','info');return;}await loadAll();state.gradesClassFilter=classId;closeSheet();renderAll();showToast(`${n} note(s) enregistrée(s)`);};
   document.querySelectorAll('.bulk-value').forEach((input,index,all)=>input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();all[index+1]?.focus()||document.getElementById('saveBulkGrades').focus();}}));
 }
 function openClassGradeStats(classId){
@@ -728,14 +764,14 @@ function openReportChooser(){
 }
 function professionalAppreciation(value){return value===null?'Non évalué':value>=16?'Très bon travail':value>=12?'Résultats satisfaisants':value>=10?'Ensemble correct':'Des efforts sont nécessaires';}
 function printProfessionalReport(classId,type='class'){
-  const c=getClass(classId),students=studentsOf(classId),grades=state.grades.filter(g=>g.classId===classId),att=attendanceStats(classId),homework=state.homework.filter(h=>h.classId===classId),rows=students.map(s=>{const a=weightedAvg(grades.filter(g=>g.studentId===s.id)),aa=state.attendance.filter(x=>x.studentId===s.id),abs=aa.filter(x=>x.status==='a').length,ret=aa.filter(x=>x.status==='r').length,pre=aa.filter(x=>x.status==='p').length;return {s,a,abs,ret,pre};});
+  const c=getClass(classId),students=studentsOf(classId),grades=state.grades.filter(g=>g.classId===classId),att=attendanceStats(classId),homework=state.homework.filter(h=>h.classId===classId),rows=students.map(s=>{const a=weightedSubjectAvg(grades.filter(g=>g.studentId===s.id)),aa=state.attendance.filter(x=>x.studentId===s.id),abs=aa.filter(x=>x.status==='a').length,ret=aa.filter(x=>x.status==='r').length,pre=aa.filter(x=>x.status==='p').length;return {s,a,abs,ret,pre};});
   const titles={class:'Rapport pédagogique de classe',bulletin:'Bulletin de notes',attendance:'Rapport de présence',homework:'Rapport des devoirs'},title=titles[type]||titles.class;
   let headers='',body='';
   if(type==='bulletin'){headers='<th>Élève</th><th>Moyenne /20</th><th>Évaluations</th><th>Appréciation</th>';body=rows.map(r=>`<tr><td>${escapeHtml(r.s.name)}</td><td>${r.a!==null?r.a.toFixed(2):'—'}</td><td>${grades.filter(g=>g.studentId===r.s.id).length}</td><td>${professionalAppreciation(r.a)}</td></tr>`).join('');}
   else if(type==='attendance'){headers='<th>Élève</th><th>Présences</th><th>Retards</th><th>Absences</th>';body=rows.map(r=>`<tr><td>${escapeHtml(r.s.name)}</td><td>${r.pre}</td><td>${r.ret}</td><td>${r.abs}</td></tr>`).join('');}
   else if(type==='homework'){headers='<th>Devoir</th><th>Échéance</th><th>Statut</th>';body=homework.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)).map(h=>`<tr><td>${escapeHtml(h.title)}</td><td>${fmtDateShort(h.dueDate)}</td><td>${h.done?'Terminé':daysUntil(h.dueDate)<0?'En retard':'À faire'}</td></tr>`).join('');}
   else{headers='<th>Élève</th><th>Moyenne</th><th>Absences</th><th>Appréciation</th>';body=rows.map(r=>`<tr><td>${escapeHtml(r.s.name)}</td><td>${r.a!==null?r.a.toFixed(2):'—'}</td><td>${r.abs}</td><td>${professionalAppreciation(r.a)}</td></tr>`).join('');}
-  let root=document.getElementById('printRoot');if(!root){root=document.createElement('div');root.id='printRoot';document.body.appendChild(root);}root.innerHTML=`<div class="print-report"><h1>${escapeHtml(getAppName())}</h1><h2>${escapeHtml(title)}</h2><p><b>${escapeHtml(c?.name||'Classe')}</b> · ${escapeHtml(c?.subject||'')} · ${fmtDateLong(todayISO())}</p><div class="print-summary"><b>Élèves : ${students.length}</b><b>Moyenne : ${weightedAvg(grades)?.toFixed(1)||'—'}/20</b><b>Présence : ${att.rate!==null?Math.round(att.rate)+'%':'—'}</b></div><table><thead><tr>${headers}</tr></thead><tbody>${body||`<tr><td colspan="4">Aucune donnée disponible.</td></tr>`}</tbody></table><p class="print-note">Document professionnel généré localement par Classe · UltraReview. Les données restent sur cet appareil.</p></div>`;closeSheet();setTimeout(()=>window.print(),80);
+  let root=document.getElementById('printRoot');if(!root){root=document.createElement('div');root.id='printRoot';document.body.appendChild(root);}root.innerHTML=`<div class="print-report"><h1>${escapeHtml(getAppName())}</h1><h2>${escapeHtml(title)}</h2><p><b>${escapeHtml(c?.name||'Classe')}</b> · ${escapeHtml(c?.subject||'')} · ${fmtDateLong(todayISO())}</p><div class="print-summary"><b>Élèves : ${students.length}</b><b>Moyenne : ${weightedSubjectAvg(grades)?.toFixed(1)||'—'}/20</b><b>Présence : ${att.rate!==null?Math.round(att.rate)+'%':'—'}</b></div><table><thead><tr>${headers}</tr></thead><tbody>${body||`<tr><td colspan="4">Aucune donnée disponible.</td></tr>`}</tbody></table><p class="print-note">Document professionnel généré localement par Classe · UltraReview. Les données restent sur cet appareil.</p></div>`;closeSheet();setTimeout(()=>window.print(),80);
 }
 function printClassReport(classId){
   const c=getClass(classId),students=studentsOf(classId),gs=state.grades.filter(g=>g.classId===classId),att=attendanceStats(classId), rows=students.map(s=>({s,a:weightedAvg(gs.filter(g=>g.studentId===s.id)),abs:state.attendance.filter(x=>x.studentId===s.id&&x.classId===classId&&x.status==='a').length})).sort((a,b)=>a.s.name.localeCompare(b.s.name,'fr'));
@@ -848,13 +884,12 @@ async function importStudentsCsv(file){
 
 /* ---------- Settings: theme, notifications, PIN, CSV ---------- */
 async function hashPin(pin){if(globalThis.crypto?.subtle){const data=new TextEncoder().encode(pin);const buf=await crypto.subtle.digest('SHA-256',data);return [...new Uint8Array(buf)].map(x=>x.toString(16).padStart(2,'0')).join('');}return btoa(unescape(encodeURIComponent(pin)));}
-const PRO_DEFAULT_PASSWORD='Admin@2026';
 function openProGate(){
   const configured=!!localStorage.getItem('classe_pro_password_hash');
-  if(!configured){openSheet(`<div class="sheet-header"><div><h3>Activer Version Pro</h3><p class="sheet-kicker">Accès administrateur · première ouverture</p></div><button class="btn-icon" onclick="closeSheet()" aria-label="Fermer">×</button></div><div class="status-banner warning">Mot de passe temporaire administrateur : <b>${PRO_DEFAULT_PASSWORD}</b></div><p class="muted">Saisis ce mot de passe, puis choisis ton mot de passe personnel. Le mot de passe temporaire ne sera pas conservé.</p><div class="field"><label>Mot de passe temporaire</label><input id="proTempPassword" type="password" autocomplete="current-password"></div><div class="field"><label>Nouveau mot de passe Pro</label><input id="proNewPassword" type="password" autocomplete="new-password" placeholder="8 caractères minimum"></div><div class="field"><label>Confirmer le nouveau mot de passe</label><input id="proConfirmPassword" type="password" autocomplete="new-password"></div><button class="btn btn-primary btn-block" id="proSetupBtn">Activer la Version Pro</button>`);document.getElementById('proSetupBtn').onclick=configureProPassword;return;}
+  if(!configured){openSheet(`<div class="sheet-header"><div><h3>Activer Version Pro</h3><p class="sheet-kicker">Création locale sur cet appareil</p></div><button class="btn-icon" onclick="closeSheet()" aria-label="Fermer">×</button></div><div class="status-banner warning">Ce mot de passe est local à cet appareil et ne remplace pas une authentification serveur.</div><div class="field"><label>Nouveau mot de passe Pro</label><input id="proNewPassword" type="password" autocomplete="new-password" placeholder="8 caractères minimum"></div><div class="field"><label>Confirmer le nouveau mot de passe</label><input id="proConfirmPassword" type="password" autocomplete="new-password"></div><button class="btn btn-primary btn-block" id="proSetupBtn">Activer la Version Pro</button>`);document.getElementById('proSetupBtn').onclick=configureProPassword;return;}
   openSheet(`<div class="sheet-header"><div><h3>Accès Version Pro</h3><p class="sheet-kicker">Réservé à l’administrateur</p></div><button class="btn-icon" onclick="closeSheet()" aria-label="Fermer">×</button></div><div class="field"><label>Mot de passe Pro</label><input id="proLoginPassword" type="password" autocomplete="current-password" placeholder="Mot de passe administrateur"></div><button class="btn btn-primary btn-block" id="proLoginBtn">Ouvrir la Version Pro</button><p id="proLoginError" class="muted" style="margin-top:10px"></p>`);document.getElementById('proLoginBtn').onclick=loginPro;
 }
-async function configureProPassword(){const temp=document.getElementById('proTempPassword').value,newPassword=document.getElementById('proNewPassword').value,confirmPassword=document.getElementById('proConfirmPassword').value;if(temp!==PRO_DEFAULT_PASSWORD){showToast('Mot de passe temporaire incorrect','info');return;}if(newPassword.length<8||newPassword!==confirmPassword){showToast('Choisis un mot de passe de 8 caractères minimum et confirme-le','info');return;}localStorage.setItem('classe_pro_password_hash',await hashPin(newPassword));localStorage.setItem('classe_pro_configured_at',new Date().toISOString());closeSheet();openProWorkspace();showToast('Version Pro activée');}
+async function configureProPassword(){const newPassword=document.getElementById('proNewPassword').value,confirmPassword=document.getElementById('proConfirmPassword').value;if(newPassword.length<8||newPassword!==confirmPassword){showToast('Choisis un mot de passe de 8 caractères minimum et confirme-le','info');return;}localStorage.setItem('classe_pro_password_hash',await hashPin(newPassword));localStorage.setItem('classe_pro_configured_at',new Date().toISOString());closeSheet();openProWorkspace();showToast('Version Pro activée');}
 async function loginPro(){const input=document.getElementById('proLoginPassword'),error=document.getElementById('proLoginError');if(await hashPin(input.value)!==localStorage.getItem('classe_pro_password_hash')){error.textContent='Mot de passe incorrect.';input.select();return;}closeSheet();openProWorkspace();}
 function openProPasswordSettings(){openSheet(`<div class="sheet-header"><div><h3>Mot de passe Pro</h3><p class="sheet-kicker">Modification locale sur cet appareil</p></div><button class="btn-icon" onclick="closeSheet()" aria-label="Fermer">×</button></div><div class="field"><label>Mot de passe actuel</label><input id="proCurrentPassword" type="password" autocomplete="current-password"></div><div class="field"><label>Nouveau mot de passe</label><input id="proChangePassword" type="password" autocomplete="new-password" placeholder="8 caractères minimum"></div><div class="field"><label>Confirmation</label><input id="proChangeConfirm" type="password" autocomplete="new-password"></div><button class="btn btn-primary btn-block" id="proChangeBtn">Enregistrer</button>`);document.getElementById('proChangeBtn').onclick=async()=>{const current=document.getElementById('proCurrentPassword').value,next=document.getElementById('proChangePassword').value,confirmNext=document.getElementById('proChangeConfirm').value;if(await hashPin(current)!==localStorage.getItem('classe_pro_password_hash')){showToast('Mot de passe actuel incorrect','info');return;}if(next.length<8||next!==confirmNext){showToast('Confirmation invalide','info');return;}localStorage.setItem('classe_pro_password_hash',await hashPin(next));closeSheet();showToast('Mot de passe Pro modifié');};}
 function openProWorkspace(){document.querySelector('.tab[data-tab="stats"]')?.click();showToast('Version Pro ouverte');}
@@ -920,14 +955,8 @@ function applyTheme(){if(localStorage.getItem('classe_theme')==='dark')document.
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return;
   try{
-    const marker='classe_functional_reset_4921';
-    if(localStorage.getItem(marker)!=='1'){
-      const registrations=await navigator.serviceWorker.getRegistrations();
-      await Promise.all(registrations.map(reg=>reg.unregister()));
-      if('caches' in window){ const keys=await caches.keys(); await Promise.all(keys.map(key=>caches.delete(key))); }
-      localStorage.setItem(marker,'1');
-    }
-    const registration=await navigator.serviceWorker.register('./sw.js?v=4921',{updateViaCache:'none'});
+    const registration=await navigator.serviceWorker.register('./sw.js?v=4922',{updateViaCache:'none'});
+    if('caches' in window){ const keys=await caches.keys(); await Promise.all(keys.filter(key=>key.startsWith('classe-cache-')&&!key.includes('4-9-22')).map(key=>caches.delete(key))); }
     await registration.update();
   }catch(e){ console.warn('SW:',e); }
 }

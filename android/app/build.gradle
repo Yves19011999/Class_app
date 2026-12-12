@@ -4,20 +4,26 @@ apply plugin: 'org.jetbrains.kotlin.android'
 android {
     namespace "com.classe.gestion"
     compileSdk rootProject.ext.compileSdkVersion
+    def releaseKeystore = System.getenv('ANDROID_KEYSTORE_FILE')
+    def releaseKeystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+    def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+    def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
     signingConfigs {
         release {
-            storeFile file(System.getenv('CLASSE_KEYSTORE_FILE') ?: '/home/ubuntu/.class-app-signing/classe-release.jks')
-            storePassword System.getenv('CLASSE_KEYSTORE_PASSWORD') ?: 'Classe-App-Release-2026-Private'
-            keyAlias System.getenv('CLASSE_KEY_ALIAS') ?: 'classe-release'
-            keyPassword System.getenv('CLASSE_KEY_PASSWORD') ?: 'Classe-App-Release-2026-Private'
+            if (releaseKeystore && releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword) {
+                storeFile file(releaseKeystore)
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
     defaultConfig {
         applicationId "com.classe.gestion"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 40921
-        versionName "4.9.21"
+        versionCode 40922
+        versionName "4.9.22"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
@@ -29,7 +35,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            if (releaseKeystore && releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword) signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
@@ -67,4 +73,20 @@ try {
     if (servicesJSON.text) apply plugin: 'com.google.gms.google-services'
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+// CLASSE_STABLE_SIGNING
+def classeKeystore = System.getenv('ANDROID_KEYSTORE_FILE')
+def classeStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def classeAlias = System.getenv('ANDROID_KEY_ALIAS')
+def classeKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+if (classeKeystore && classeStorePassword && classeAlias && classeKeyPassword) {
+    android.signingConfigs.create('classeStable') {
+        storeFile file(classeKeystore)
+        storePassword classeStorePassword
+        keyAlias classeAlias
+        keyPassword classeKeyPassword
+    }
+    android.buildTypes.getByName('debug').signingConfig = android.signingConfigs.getByName('classeStable')
+    android.buildTypes.getByName('release').signingConfig = android.signingConfigs.getByName('classeStable')
 }

@@ -29,13 +29,13 @@ jobs:
           java-version: '21'
 
       - name: Installer les dépendances
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Préparer les fichiers web
         run: npm run prepare:web
 
       - name: Créer le projet Android Capacitor
-        run: npx cap add android
+        run: rm -rf android && npx cap add android
 
       - name: Générer les icônes Android
         run: npm run android:icons
@@ -58,7 +58,8 @@ jobs:
             echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
           else
-            echo "Aucune clé stable configurée : build debug temporaire."
+            echo "Aucune clé stable configurée : impossible de produire une release." >&2
+            exit 1
           fi
           npm run android:signing
           npm run android:version
@@ -66,15 +67,15 @@ jobs:
       - name: Activer les permissions Android nécessaires
         run: npm run android:permissions
 
-      - name: Construire l'APK debug
+      - name: Construire l'APK release
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleRelease
 
       - name: Vérifier l'APK
-        run: test -s android/app/build/outputs/apk/debug/app-debug.apk
+        run: test -s android/app/build/outputs/apk/release/app-release.apk
 
       - name: Publier l'APK
         uses: actions/upload-artifact@v4
         with:
-          name: Classe-Android-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Classe-Android-release
+          path: android/app/build/outputs/apk/release/app-release.apk
