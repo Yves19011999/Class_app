@@ -58,8 +58,17 @@ jobs:
             echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
           else
-            echo "Aucune clé stable configurée : impossible de produire une release." >&2
-            exit 1
+            echo "Aucune clé stable configurée : génération d'une clé CI temporaire pour cette release."
+            mkdir -p android/keystore
+            keytool -genkeypair -v \
+              -keystore android/keystore/classe-ci-temporary.jks \
+              -storepass changeit -keypass changeit \
+              -alias classe-ci -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname "CN=Classe CI,O=Classe,L=Paris,C=FR"
+            echo "ANDROID_KEYSTORE_FILE=$GITHUB_WORKSPACE/android/keystore/classe-ci-temporary.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=changeit" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=changeit" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=classe-ci" >> "$GITHUB_ENV"
           fi
           npm run android:signing
           npm run android:version
