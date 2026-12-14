@@ -5,7 +5,7 @@
 
 const DB_NAME = 'classe_db';
 const DB_VERSION = 4;
-const APP_VERSION = '4.9.22';
+const APP_VERSION = '4.9.23';
 let db = null;
 
 const STORES = {
@@ -955,8 +955,8 @@ function applyTheme(){if(localStorage.getItem('classe_theme')==='dark')document.
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return;
   try{
-    const registration=await navigator.serviceWorker.register('./sw.js?v=4922',{updateViaCache:'none'});
-    if('caches' in window){ const keys=await caches.keys(); await Promise.all(keys.filter(key=>key.startsWith('classe-cache-')&&!key.includes('4-9-22')).map(key=>caches.delete(key))); }
+    const registration=await navigator.serviceWorker.register('./sw.js?v=4923',{updateViaCache:'none'});
+    if('caches' in window){ const keys=await caches.keys(); await Promise.all(keys.filter(key=>key.startsWith('classe-cache-')&&!key.includes('4-9-23')).map(key=>caches.delete(key))); }
     await registration.update();
   }catch(e){ console.warn('SW:',e); }
 }

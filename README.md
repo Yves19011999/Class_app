@@ -1,4 +1,4 @@
-# Classe — UltraReview v4.9.22
+# Classe — UltraReview v4.9.23
 
 **Classe** est un carnet de bord pédagogique mobile, offline-first, installable comme PWA et prêt à être empaqueté en application Android.
 
@@ -31,7 +31,7 @@
 - ↗ Partage de l’application
 - 📴 Fonctionnement hors connexion
 - 🤖 Projet Android Capacitor + workflow GitHub Actions pour construire un APK sans ordinateur
-- 🎨 Interface mobile modernisée : hiérarchie plus claire, cartes accessibles et contraste renforcé
+- 🎨 Interface Neon Command Center : cockpit futuriste, verre fumé, cyan électrique et navigation responsive
 - 🧠 UltraReview : revue pédagogique express sur l’accueil et analyse détaillée par classe
 - 🎯 UltraReview avancé : élèves à accompagner, absences, devoirs en retard et signaux prioritaires
 - ▶️ Mode séance en cours : démarrage, minuterie, appel rapide et fin de séance
@@ -57,4 +57,4 @@ Le dossier web peut être servi par n’importe quel serveur HTTP/HTTPS. L’ouv
 
 ## Version
 
-4.9.22
+4.9.23
